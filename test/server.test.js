@@ -26,6 +26,7 @@ test("Vercel entry exports the local handler and rewrites API routes only", () =
   const configuration = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "vercel.json"), "utf8"));
 
   assert.equal(require("../api/index"), handler);
+  assert.equal(require("../src/index"), handler);
   assert.equal(configuration.functions, undefined);
   assert.deepEqual(configuration.rewrites, [{ source: "/api/(.*)", destination: "/api/index" }]);
 });
