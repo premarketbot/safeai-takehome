@@ -29,6 +29,7 @@
     .card h2 { color: #52606d; font-size: .92rem; text-transform: uppercase; letter-spacing: .05em; }
     .value { font-size: 1.65rem; font-weight: 750; letter-spacing: -.03em; }
     .comparison { margin-top: .45rem; color: #52606d; font-size: .9rem; }
+    .note { margin: .2rem 0 0; color: #637381; font-size: .8rem; }
     .up { color: #b42318; font-weight: 700; }
     .down { color: #16753d; font-weight: 700; }
     .neutral { color: #52606d; }
@@ -73,7 +74,7 @@
       <p id="period" class="period">Loading comparison window…</p>
       <div class="cards">
         <article class="card"><h2>Error rate</h2><div id="error-rate" class="value">—</div><div id="error-rate-change" class="comparison"></div></article>
-        <article class="card"><h2>p95 latency</h2><div id="p95" class="value">—</div><div id="p95-change" class="comparison"></div></article>
+        <article class="card"><h2>Mean of daily p95</h2><div id="p95" class="value">—</div><div id="p95-change" class="comparison"></div><p class="note">not a true p95 across services.</p></article>
         <article class="card"><h2>Cost per 1k requests</h2><div id="cost" class="value">—</div><div id="cost-change" class="comparison"></div></article>
       </div>
     </section>
@@ -82,7 +83,7 @@
       <h2>Per-service comparison</h2>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Service</th><th>Current error rate</th><th>Current p95</th><th>Cost / 1k</th><th>Change</th><th>Status</th></tr></thead>
+          <thead><tr><th>Service</th><th>Current error rate</th><th>Current p95</th><th>Cost / 1k</th><th>Error rate change</th><th>Status</th></tr></thead>
           <tbody id="service-table"></tbody>
         </table>
       </div>
@@ -91,6 +92,8 @@
     <section class="panel">
       <h2>Data fixes applied</h2>
       <ul id="fixes"></ul>
+      <h2>Data notes</h2>
+      <ul id="notes"></ul>
     </section>
   </main>
 
@@ -137,7 +140,8 @@
         const status = metric.flagged
           ? `<span class="badge">${metric.flagReasons.join(", ")}</span>`
           : '<span class="muted">Normal</span>';
-        row.innerHTML = `<td><strong>${metric.service}</strong></td><td>${formatPercent(metric.current.errorRate)}</td><td>${formatMs(metric.current.p95Ms)}</td><td>${formatCost(metric.current.costPer1kRequests)}</td><td class="${change.className}">${change.text}</td><td>${status}</td>`;
+        const tableChangeClass = metric.flagged ? "up" : "neutral";
+        row.innerHTML = `<td><strong>${metric.service}</strong></td><td>${formatPercent(metric.current.errorRate)}</td><td>${formatMs(metric.current.p95Ms)}</td><td>${formatCost(metric.current.costPer1kRequests)}</td><td class="${tableChangeClass}">${change.text}</td><td>${status}</td>`;
         return row;
       }));
     }
@@ -146,6 +150,20 @@
       byId("fixes").replaceChildren(...fixes.map((fix) => {
         const item = document.createElement("li");
         item.textContent = `${fix.type}: ${fix.date}, ${fix.service}, ${fix.region} — ${fix.reason}`;
+        return item;
+      }));
+    }
+
+    function renderNotes(notes) {
+      const items = notes.missingP95.map((row) => (
+        `p95 unavailable: ${row.date}, ${row.service}, ${row.region}; excluded from latency averages.`
+      ));
+      notes.outOfDateOrder.forEach(({ row, follows }) => {
+        items.push(`Source order: ${row.date}, ${row.service} appears after ${follows.date}, ${follows.service}; records are sorted by date.`);
+      });
+      byId("notes").replaceChildren(...items.map((text) => {
+        const item = document.createElement("li");
+        item.textContent = text;
         return item;
       }));
     }
@@ -162,6 +180,7 @@
         renderCards(summary.overall, summary.totals);
         renderTable(summary.metrics);
         renderFixes(summary.fixes);
+        renderNotes(summary.notes);
       } catch (error) {
         byId("attention").querySelector("p").textContent = "Could not load dashboard data.";
         byId("attention").classList.remove("clear");

@@ -8,10 +8,42 @@ const { buildComparison, buildServiceMetrics, summarise } = require("./metrics")
 
 const DATA_PATH = path.join(__dirname, "..", "data", "service-usage.json");
 const INDEX_PATH = path.join(__dirname, "..", "public", "index.html");
+const RELABEL_REASON = "Row 2026-10-19 Payments-API matches web-gateway's traffic profile (588k requests, 46 ms p95) and web-gateway has no row that day";
+
+function rowDetails(row) {
+  return {
+    date: row.date,
+    service: row.service,
+    region: row.region,
+    requests: row.requests,
+    errors: row.errors,
+    p95_ms: row.p95_ms,
+    cost_usd: row.cost_usd
+  };
+}
+
+function dataNotes(rawRows) {
+  return {
+    missingP95: rawRows.filter((row) => row.p95_ms === null).map(rowDetails),
+    outOfDateOrder: rawRows.flatMap((row, index) => (
+      index > 0 && row.date < rawRows[index - 1].date
+        ? [{ row: rowDetails(row), follows: rowDetails(rawRows[index - 1]) }]
+        : []
+    ))
+  };
+}
 
 function loadData(dataPath = DATA_PATH) {
   const rawRows = JSON.parse(fs.readFileSync(dataPath, "utf8"));
-  return clean(rawRows);
+  const cleaned = clean(rawRows);
+
+  return {
+    ...cleaned,
+    fixes: cleaned.fixes.map((fix) => (
+      fix.type === "service relabel" ? { ...fix, reason: RELABEL_REASON } : fix
+    )),
+    notes: dataNotes(rawRows)
+  };
 }
 
 function filteredRows(rows, searchParams) {
@@ -71,6 +103,7 @@ function createServer(data = loadData()) {
         rows,
         totals: summarise(rows),
         fixes: data.fixes,
+        notes: data.notes,
         overall: buildComparison(comparisons),
         metrics: buildServiceMetrics(comparisons)
       });
@@ -96,4 +129,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { comparisonRows, createServer, filteredRows, loadData };
+module.exports = { comparisonRows, createServer, dataNotes, filteredRows, loadData };

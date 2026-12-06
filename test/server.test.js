@@ -46,6 +46,20 @@ test("GET /api/summary keeps comparisons through to while from limits shown rows
       end: "2026-10-23"
     });
     assert.ok(Array.isArray(response.body.fixes));
+    assert.equal(
+      response.body.fixes.find((fix) => fix.type === "service relabel").reason,
+      "Row 2026-10-19 Payments-API matches web-gateway's traffic profile (588k requests, 46 ms p95) and web-gateway has no row that day"
+    );
+    assert.deepEqual(response.body.notes.missingP95.map((row) => [row.date, row.service]), [
+      ["2026-10-05", "media-resize"],
+      ["2026-10-15", "auth-api"]
+    ]);
+    assert.deepEqual(response.body.notes.outOfDateOrder.map((note) => [
+      note.row.date,
+      note.row.service,
+      note.follows.date,
+      note.follows.service
+    ]), [["2026-10-25", "ledger", "2026-10-26", "payments-api"]]);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
