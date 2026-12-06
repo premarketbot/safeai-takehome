@@ -106,13 +106,13 @@
     };
     const setText = (id, text, className = "") => { const element = byId(id); element.textContent = text; element.className = `comparison ${className}`; };
 
-    function renderCards(overall) {
+    function renderCards(overall, totals) {
       if (!overall) {
         byId("period").textContent = "No rows match these filters.";
         ["error-rate", "p95", "cost"].forEach((id) => byId(id).textContent = "—");
         return;
       }
-      byId("period").textContent = `Current: ${overall.windows.current.start} to ${overall.windows.current.end} · Previous: ${overall.windows.previous.start} to ${overall.windows.previous.end}`;
+      byId("period").textContent = `Filtered total: ${totals.requests.toLocaleString()} requests · Current: ${overall.windows.current.start} to ${overall.windows.current.end} · Previous: ${overall.windows.previous.start} to ${overall.windows.previous.end}`;
       byId("error-rate").textContent = formatPercent(overall.current.errorRate);
       byId("p95").textContent = formatMs(overall.current.p95Ms);
       byId("cost").textContent = formatCost(overall.current.costPer1kRequests);
@@ -159,7 +159,7 @@
         if (!response.ok) throw new Error("Summary request failed");
         const summary = await response.json();
         renderAttention(summary.metrics);
-        renderCards(summary.overall);
+        renderCards(summary.overall, summary.totals);
         renderTable(summary.metrics);
         renderFixes(summary.fixes);
       } catch (error) {

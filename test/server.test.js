@@ -20,19 +20,31 @@ function getJson(port, path) {
   });
 }
 
-test("GET /api/summary filters rows and metrics by service", async () => {
+test("GET /api/summary keeps comparisons through to while from limits shown rows", async () => {
   const server = createServer();
   await listen(server);
 
   try {
     const port = server.address().port;
-    const response = await getJson(port, "/api/summary?service=search");
+    const response = await getJson(
+      port,
+      "/api/summary?service=search&from=2026-10-24&to=2026-10-30"
+    );
 
     assert.equal(response.statusCode, 200);
     assert.equal(response.body.filters.service, "search");
-    assert.ok(response.body.rows.length > 0);
-    assert.ok(response.body.rows.every((row) => row.service === "search"));
+    assert.equal(response.body.rows.length, 7);
+    assert.ok(response.body.rows.every((row) => (
+      row.service === "search" && row.date >= "2026-10-24" && row.date <= "2026-10-30"
+    )));
+    assert.equal(response.body.totals.requests, 1564182);
     assert.deepEqual(response.body.metrics.map((metric) => metric.service), ["search"]);
+    assert.equal(response.body.metrics[0].flagged, true);
+    assert.deepEqual(response.body.metrics[0].flagReasons, ["error rate", "p95"]);
+    assert.deepEqual(response.body.metrics[0].windows.previous, {
+      start: "2026-10-17",
+      end: "2026-10-23"
+    });
     assert.ok(Array.isArray(response.body.fixes));
   } finally {
     await new Promise((resolve) => server.close(resolve));

@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 const { clean, KNOWN_SERVICES } = require("./clean");
-const { buildComparison, buildServiceMetrics } = require("./metrics");
+const { buildComparison, buildServiceMetrics, summarise } = require("./metrics");
 
 const DATA_PATH = path.join(__dirname, "..", "data", "service-usage.json");
 const INDEX_PATH = path.join(__dirname, "..", "public", "index.html");
@@ -22,6 +22,16 @@ function filteredRows(rows, searchParams) {
   return rows.filter((row) => (
     (!service || row.service === service)
     && (!from || row.date >= from)
+    && (!to || row.date <= to)
+  ));
+}
+
+function comparisonRows(rows, searchParams) {
+  const service = searchParams.get("service") || "";
+  const to = searchParams.get("to") || "";
+
+  return rows.filter((row) => (
+    (!service || row.service === service)
     && (!to || row.date <= to)
   ));
 }
@@ -51,6 +61,7 @@ function createServer(data = loadData()) {
 
     if (url.pathname === "/api/summary") {
       const rows = filteredRows(data.rows, url.searchParams);
+      const comparisons = comparisonRows(data.rows, url.searchParams);
       sendJson(response, 200, {
         filters: {
           service: url.searchParams.get("service") || null,
@@ -58,9 +69,10 @@ function createServer(data = loadData()) {
           to: url.searchParams.get("to") || null
         },
         rows,
+        totals: summarise(rows),
         fixes: data.fixes,
-        overall: buildComparison(rows),
-        metrics: buildServiceMetrics(rows)
+        overall: buildComparison(comparisons),
+        metrics: buildServiceMetrics(comparisons)
       });
       return;
     }
@@ -84,4 +96,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createServer, filteredRows, loadData };
+module.exports = { comparisonRows, createServer, filteredRows, loadData };

@@ -114,4 +114,4 @@ function buildServiceMetrics(rows) {
   });
 }
 
-module.exports = { buildComparison, buildServiceMetrics };
+module.exports = { buildComparison, buildServiceMetrics, summarise };
