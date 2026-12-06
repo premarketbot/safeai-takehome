@@ -1,9 +1,11 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const http = require("node:http");
+const path = require("node:path");
 const test = require("node:test");
-const { createServer } = require("../src/server");
+const { createServer, handler } = require("../src/server");
 
 function listen(server) {
   return new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -19,6 +21,14 @@ function getJson(port, path) {
     }).on("error", reject);
   });
 }
+
+test("Vercel entry exports the local handler and bundles data and public files", () => {
+  const configuration = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "vercel.json"), "utf8"));
+
+  assert.equal(require("../api/index"), handler);
+  assert.equal(configuration.functions["api/index.js"].includeFiles, "{data,public}/**/*");
+  assert.deepEqual(configuration.rewrites, [{ source: "/(.*)", destination: "/api/index" }]);
+});
 
 test("GET /api/summary keeps comparisons through to while from limits shown rows", async () => {
   const server = createServer();
