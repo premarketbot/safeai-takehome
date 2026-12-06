@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Service usage dashboard</title>
+  <style>
+    :root { color-scheme: light; font-family: Inter, ui-sans-serif, system-ui, sans-serif; color: #17202a; background: #f4f7fb; }
+    * { box-sizing: border-box; }
+    body { margin: 0; line-height: 1.45; }
+    main { width: min(1120px, calc(100% - 2rem)); margin: 2rem auto 4rem; }
+    h1 { margin: 0; font-size: clamp(1.8rem, 4vw, 2.6rem); letter-spacing: -0.04em; }
+    h2 { font-size: 1.15rem; margin: 0 0 .75rem; }
+    .lede { margin: .4rem 0 1.5rem; color: #52606d; font-size: 1.05rem; }
+    .panel, .card { background: #fff; border: 1px solid #dce3ec; border-radius: .85rem; box-shadow: 0 4px 18px #13233b0a; }
+    .panel { padding: 1.2rem; margin-top: 1rem; }
+    .attention { border-left: .42rem solid #d97706; background: #fff7ed; }
+    .attention.clear { border-left-color: #15803d; background: #f0fdf4; }
+    .attention p { margin: .25rem 0 0; }
+    .filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: .9rem; align-items: end; }
+    label { display: grid; gap: .35rem; color: #3f4d5a; font-size: .9rem; font-weight: 650; }
+    select, input, button { font: inherit; min-height: 2.7rem; border-radius: .45rem; }
+    select, input { border: 1px solid #aebbc9; padding: .45rem .6rem; background: #fff; color: #17202a; }
+    button { border: 0; background: #155e75; color: #fff; padding: .45rem 1rem; font-weight: 700; cursor: pointer; }
+    button:hover { background: #0e4b60; }
+    .period { color: #637381; font-size: .9rem; margin: 0 0 .85rem; }
+    .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+    .card { padding: 1rem; }
+    .card h2 { color: #52606d; font-size: .92rem; text-transform: uppercase; letter-spacing: .05em; }
+    .value { font-size: 1.65rem; font-weight: 750; letter-spacing: -.03em; }
+    .comparison { margin-top: .45rem; color: #52606d; font-size: .9rem; }
+    .up { color: #b42318; font-weight: 700; }
+    .down { color: #16753d; font-weight: 700; }
+    .neutral { color: #52606d; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; min-width: 720px; }
+    th, td { padding: .75rem .65rem; border-bottom: 1px solid #e4e9ef; text-align: left; }
+    th { color: #52606d; font-size: .78rem; letter-spacing: .05em; text-transform: uppercase; }
+    .badge { display: inline-block; border-radius: 999px; padding: .15rem .55rem; background: #fff0ed; color: #b42318; font-size: .8rem; font-weight: 700; }
+    .muted { color: #637381; }
+    ul { margin: 0; padding-left: 1.2rem; }
+    li + li { margin-top: .55rem; }
+    .error { color: #b42318; font-weight: 650; }
+    @media (max-width: 760px) { .filters, .cards { grid-template-columns: 1fr; } main { width: min(100% - 1.25rem, 1120px); margin-top: 1rem; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Service usage dashboard</h1>
+      <p class="lede">A daily decision view for reliability, latency, and cost efficiency.</p>
+    </header>
+
+    <section id="attention" class="panel attention" aria-live="polite">
+      <h2>Needs attention</h2>
+      <p>Loading service comparisons…</p>
+    </section>
+
+    <form id="filters" class="panel filters">
+      <label>Service
+        <select id="service" name="service"><option value="">All services</option></select>
+      </label>
+      <label>From
+        <input id="from" name="from" type="date">
+      </label>
+      <label>To
+        <input id="to" name="to" type="date">
+      </label>
+      <button type="submit">Apply filters</button>
+    </form>
+
+    <section class="panel">
+      <p id="period" class="period">Loading comparison window…</p>
+      <div class="cards">
+        <article class="card"><h2>Error rate</h2><div id="error-rate" class="value">—</div><div id="error-rate-change" class="comparison"></div></article>
+        <article class="card"><h2>p95 latency</h2><div id="p95" class="value">—</div><div id="p95-change" class="comparison"></div></article>
+        <article class="card"><h2>Cost per 1k requests</h2><div id="cost" class="value">—</div><div id="cost-change" class="comparison"></div></article>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Per-service comparison</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Service</th><th>Current error rate</th><th>Current p95</th><th>Cost / 1k</th><th>Change</th><th>Status</th></tr></thead>
+          <tbody id="service-table"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Data fixes applied</h2>
+      <ul id="fixes"></ul>
+    </section>
+  </main>
+
+  <script>
+    const byId = (id) => document.getElementById(id);
+    const formatPercent = (value) => Number.isFinite(value) ? `${(value * 100).toFixed(2)}%` : "Unavailable";
+    const formatMs = (value) => Number.isFinite(value) ? `${Math.round(value)} ms` : "Unavailable";
+    const formatCost = (value) => Number.isFinite(value) ? `$${value.toFixed(2)}` : "Unavailable";
+    const formatChange = (value) => {
+      if (!Number.isFinite(value)) return { text: "No comparable baseline", className: "neutral" };
+      const sign = value > 0 ? "+" : "";
+      return { text: `${sign}${value.toFixed(1)}% vs previous 7 days`, className: value > 0 ? "up" : value < 0 ? "down" : "neutral" };
+    };
+    const setText = (id, text, className = "") => { const element = byId(id); element.textContent = text; element.className = `comparison ${className}`; };
+
+    function renderCards(overall) {
+      if (!overall) {
+        byId("period").textContent = "No rows match these filters.";
+        ["error-rate", "p95", "cost"].forEach((id) => byId(id).textContent = "—");
+        return;
+      }
+      byId("period").textContent = `Current: ${overall.windows.current.start} to ${overall.windows.current.end} · Previous: ${overall.windows.previous.start} to ${overall.windows.previous.end}`;
+      byId("error-rate").textContent = formatPercent(overall.current.errorRate);
+      byId("p95").textContent = formatMs(overall.current.p95Ms);
+      byId("cost").textContent = formatCost(overall.current.costPer1kRequests);
+      [["error-rate-change", overall.changes.errorRatePercent], ["p95-change", overall.changes.p95Percent], ["cost-change", overall.changes.costPer1kRequestsPercent]].forEach(([id, value]) => {
+        const change = formatChange(value); setText(id, change.text, change.className);
+      });
+    }
+
+    function renderAttention(metrics) {
+      const attention = byId("attention");
+      const flagged = metrics.filter((metric) => metric.flagged);
+      attention.classList.toggle("clear", flagged.length === 0);
+      attention.querySelector("p").textContent = flagged.length
+        ? flagged.map((metric) => `${metric.service}: ${metric.flagReasons.join(" and ")} rose more than 50%.`).join(" ")
+        : "No service exceeds the 50% error-rate or p95 alert threshold in this selection.";
+    }
+
+    function renderTable(metrics) {
+      byId("service-table").replaceChildren(...metrics.map((metric) => {
+        const change = formatChange(metric.changes.errorRatePercent);
+        const row = document.createElement("tr");
+        const status = metric.flagged
+          ? `<span class="badge">${metric.flagReasons.join(", ")}</span>`
+          : '<span class="muted">Normal</span>';
+        row.innerHTML = `<td><strong>${metric.service}</strong></td><td>${formatPercent(metric.current.errorRate)}</td><td>${formatMs(metric.current.p95Ms)}</td><td>${formatCost(metric.current.costPer1kRequests)}</td><td class="${change.className}">${change.text}</td><td>${status}</td>`;
+        return row;
+      }));
+    }
+
+    function renderFixes(fixes) {
+      byId("fixes").replaceChildren(...fixes.map((fix) => {
+        const item = document.createElement("li");
+        item.textContent = `${fix.type}: ${fix.date}, ${fix.service}, ${fix.region} — ${fix.reason}`;
+        return item;
+      }));
+    }
+
+    async function loadSummary() {
+      const formData = new FormData(byId("filters"));
+      const query = new URLSearchParams();
+      for (const [key, value] of formData) if (value) query.set(key, value);
+      try {
+        const response = await fetch(`/api/summary?${query}`);
+        if (!response.ok) throw new Error("Summary request failed");
+        const summary = await response.json();
+        renderAttention(summary.metrics);
+        renderCards(summary.overall);
+        renderTable(summary.metrics);
+        renderFixes(summary.fixes);
+      } catch (error) {
+        byId("attention").querySelector("p").textContent = "Could not load dashboard data.";
+        byId("attention").classList.remove("clear");
+      }
+    }
+
+    async function loadServices() {
+      const response = await fetch("/api/services");
+      const { services } = await response.json();
+      const selector = byId("service");
+      services.forEach((service) => {
+        const option = document.createElement("option");
+        option.value = service; option.textContent = service; selector.append(option);
+      });
+    }
+
+    byId("filters").addEventListener("submit", (event) => { event.preventDefault(); loadSummary(); });
+    loadServices().then(loadSummary).catch(() => { byId("attention").querySelector("p").textContent = "Could not load dashboard data."; });
+  </script>
+</body>
+</html>

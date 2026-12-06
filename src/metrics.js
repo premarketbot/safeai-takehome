@@ -45,59 +45,73 @@ function summarise(rows) {
   };
 }
 
+function getWindows(rows) {
+  const dates = [...new Set(rows.map((row) => row.date))].sort();
+  if (dates.length === 0) {
+    return null;
+  }
+
+  const currentEnd = dates.at(-1);
+  return {
+    current: { start: addDays(currentEnd, -6), end: currentEnd },
+    previous: { start: addDays(currentEnd, -13), end: addDays(currentEnd, -7) }
+  };
+}
+
+function buildComparison(rows) {
+  const windows = getWindows(rows);
+  if (!windows) {
+    return null;
+  }
+
+  const current = summarise(rows.filter((row) => (
+    row.date >= windows.current.start && row.date <= windows.current.end
+  )));
+  const previous = summarise(rows.filter((row) => (
+    row.date >= windows.previous.start && row.date <= windows.previous.end
+  )));
+
+  return {
+    windows,
+    current,
+    previous,
+    changes: {
+      errorRatePercent: percentageChange(current.errorRate, previous.errorRate),
+      p95Percent: percentageChange(current.p95Ms, previous.p95Ms),
+      costPer1kRequestsPercent: percentageChange(
+        current.costPer1kRequests,
+        previous.costPer1kRequests
+      )
+    }
+  };
+}
+
 function buildServiceMetrics(rows) {
   if (!Array.isArray(rows)) {
     throw new TypeError("rows must be an array");
   }
 
-  const dates = [...new Set(rows.map((row) => row.date))].sort();
-  if (dates.length === 0) {
-    return [];
-  }
-
-  const currentEnd = dates.at(-1);
-  const currentStart = addDays(currentEnd, -6);
-  const previousEnd = addDays(currentEnd, -7);
-  const previousStart = addDays(currentEnd, -13);
   const services = [...new Set(rows.map((row) => row.service))].sort();
 
   return services.map((service) => {
     const serviceRows = rows.filter((row) => row.service === service);
-    const current = summarise(serviceRows.filter((row) => (
-      row.date >= currentStart && row.date <= currentEnd
-    )));
-    const previous = summarise(serviceRows.filter((row) => (
-      row.date >= previousStart && row.date <= previousEnd
-    )));
+    const comparison = buildComparison(serviceRows);
     const flagReasons = [];
 
-    if (risesOverFiftyPercent(current.errorRate, previous.errorRate)) {
+    if (risesOverFiftyPercent(comparison.current.errorRate, comparison.previous.errorRate)) {
       flagReasons.push("error rate");
     }
-    if (risesOverFiftyPercent(current.p95Ms, previous.p95Ms)) {
+    if (risesOverFiftyPercent(comparison.current.p95Ms, comparison.previous.p95Ms)) {
       flagReasons.push("p95");
     }
 
     return {
       service,
-      windows: {
-        current: { start: currentStart, end: currentEnd },
-        previous: { start: previousStart, end: previousEnd }
-      },
-      current,
-      previous,
-      changes: {
-        errorRatePercent: percentageChange(current.errorRate, previous.errorRate),
-        p95Percent: percentageChange(current.p95Ms, previous.p95Ms),
-        costPer1kRequestsPercent: percentageChange(
-          current.costPer1kRequests,
-          previous.costPer1kRequests
-        )
-      },
+      ...comparison,
       flagged: flagReasons.length > 0,
       flagReasons
     };
   });
 }
 
-module.exports = { buildServiceMetrics };
+module.exports = { buildComparison, buildServiceMetrics };
