@@ -101,6 +101,8 @@ function createServer(data = loadData()) {
           to: url.searchParams.get("to") || null
         },
         rows,
+        trendRows: comparisons,
+        latestDate: data.rows.at(-1)?.date || null,
         totals: summarise(rows),
         fixes: data.fixes,
         notes: data.notes,

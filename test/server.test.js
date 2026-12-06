@@ -45,6 +45,11 @@ test("GET /api/summary keeps comparisons through to while from limits shown rows
       start: "2026-10-17",
       end: "2026-10-23"
     });
+    assert.deepEqual(response.body.metrics[0].baselineWindow, {
+      start: "2026-10-10",
+      end: "2026-10-16"
+    });
+    assert.equal(response.body.metrics[0].worseningSince, "2026-10-21");
     assert.ok(Array.isArray(response.body.fixes));
     assert.equal(
       response.body.fixes.find((fix) => fix.type === "service relabel").reason,

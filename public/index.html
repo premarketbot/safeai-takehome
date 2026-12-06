@@ -17,6 +17,9 @@
     .attention { border-left: .42rem solid #d97706; background: #fff7ed; }
     .attention.clear { border-left-color: #15803d; background: #f0fdf4; }
     .attention p { margin: .25rem 0 0; }
+    .attention-list { display: grid; gap: .55rem; margin-top: .75rem; }
+    .attention-button { text-align: left; background: transparent; color: #17202a; border: 1px solid #f0b78d; padding: .65rem .75rem; }
+    .attention-button:hover { background: #ffedd5; color: #17202a; }
     .filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: .9rem; align-items: end; }
     label { display: grid; gap: .35rem; color: #3f4d5a; font-size: .9rem; font-weight: 650; }
     select, input, button { font: inherit; min-height: 2.7rem; border-radius: .45rem; }
@@ -42,6 +45,10 @@
     ul { margin: 0; padding-left: 1.2rem; }
     li + li { margin-top: .55rem; }
     .error { color: #b42318; font-weight: 650; }
+    .empty { padding: 1rem 0 .25rem; color: #52606d; }
+    .trend { min-height: 280px; }
+    .trend svg { display: block; width: 100%; height: auto; overflow: visible; }
+    .trend-label { color: #52606d; font-size: .9rem; margin: -.4rem 0 .7rem; }
     @media (max-width: 760px) { .filters, .cards { grid-template-columns: 1fr; } main { width: min(100% - 1.25rem, 1120px); margin-top: 1rem; } }
   </style>
 </head>
@@ -50,6 +57,7 @@
     <header>
       <h1>Service usage dashboard</h1>
       <p class="lede">A daily decision view for reliability, latency, and cost efficiency.</p>
+      <p id="data-through" class="period"></p>
     </header>
 
     <section id="attention" class="panel attention" aria-live="polite">
@@ -72,6 +80,7 @@
 
     <section class="panel">
       <p id="period" class="period">Loading comparison window…</p>
+      <p id="api-error" class="error" role="alert" hidden></p>
       <div class="cards">
         <article class="card"><h2>Error rate</h2><div id="error-rate" class="value">—</div><div id="error-rate-change" class="comparison"></div></article>
         <article class="card"><h2>Mean of daily p95</h2><div id="p95" class="value">—</div><div id="p95-change" class="comparison"></div><p class="note">not a true p95 across services.</p></article>
@@ -79,8 +88,15 @@
       </div>
     </section>
 
+    <section class="panel trend">
+      <h2 id="trend-title">Daily trend</h2>
+      <p id="trend-label" class="trend-label"></p>
+      <div id="trend-chart"></div>
+    </section>
+
     <section class="panel">
       <h2>Per-service comparison</h2>
+      <p id="empty-state" class="empty" hidden>No rows match these filters.</p>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Service</th><th>Current error rate</th><th>Current p95</th><th>Cost / 1k</th><th>Error rate change</th><th>Status</th></tr></thead>
@@ -105,35 +121,73 @@
     const formatChange = (value) => {
       if (!Number.isFinite(value)) return { text: "No comparable baseline", className: "neutral" };
       const sign = value > 0 ? "+" : "";
-      return { text: `${sign}${value.toFixed(1)}% vs previous 7 days`, className: value > 0 ? "up" : value < 0 ? "down" : "neutral" };
+      return { text: `${sign}${value.toFixed(1)}%`, className: value > 0 ? "up" : value < 0 ? "down" : "neutral" };
     };
     const setText = (id, text, className = "") => { const element = byId(id); element.textContent = text; element.className = `comparison ${className}`; };
 
+    function comparisonText(current, previous, change, formatter) {
+      const formattedChange = formatChange(change);
+      return { text: `Previous ${formatter(previous)} → current ${formatter(current)} (${formattedChange.text})`, className: formattedChange.className };
+    }
+
     function renderCards(overall, totals) {
       if (!overall) {
-        byId("period").textContent = "No rows match these filters.";
+        byId("period").textContent = `Filtered total: ${totals.requests.toLocaleString()} requests · No seven-day comparison is available.`;
         ["error-rate", "p95", "cost"].forEach((id) => byId(id).textContent = "—");
+        ["error-rate-change", "p95-change", "cost-change"].forEach((id) => setText(id, "No comparable baseline", "neutral"));
         return;
       }
       byId("period").textContent = `Filtered total: ${totals.requests.toLocaleString()} requests · Current: ${overall.windows.current.start} to ${overall.windows.current.end} · Previous: ${overall.windows.previous.start} to ${overall.windows.previous.end}`;
       byId("error-rate").textContent = formatPercent(overall.current.errorRate);
       byId("p95").textContent = formatMs(overall.current.p95Ms);
       byId("cost").textContent = formatCost(overall.current.costPer1kRequests);
-      [["error-rate-change", overall.changes.errorRatePercent], ["p95-change", overall.changes.p95Percent], ["cost-change", overall.changes.costPer1kRequestsPercent]].forEach(([id, value]) => {
-        const change = formatChange(value); setText(id, change.text, change.className);
+      [["error-rate-change", overall.current.errorRate, overall.previous.errorRate, overall.changes.errorRatePercent, formatPercent], ["p95-change", overall.current.p95Ms, overall.previous.p95Ms, overall.changes.p95Percent, formatMs], ["cost-change", overall.current.costPer1kRequests, overall.previous.costPer1kRequests, overall.changes.costPer1kRequestsPercent, formatCost]].forEach(([id, current, previous, change, formatter]) => {
+        const comparison = comparisonText(current, previous, change, formatter); setText(id, comparison.text, comparison.className);
       });
+    }
+
+    function flaggedMetricText(metric, reason) {
+      if (reason === "error rate") return `error rate ${formatPercent(metric.previous.errorRate)} → ${formatPercent(metric.current.errorRate)}`;
+      return `p95 ${formatMs(metric.previous.p95Ms)} → ${formatMs(metric.current.p95Ms)}`;
     }
 
     function renderAttention(metrics) {
       const attention = byId("attention");
       const flagged = metrics.filter((metric) => metric.flagged);
       attention.classList.toggle("clear", flagged.length === 0);
-      attention.querySelector("p").textContent = flagged.length
-        ? flagged.map((metric) => `${metric.service}: ${metric.flagReasons.join(" and ")} rose more than 50%.`).join(" ")
-        : "No service exceeds the 50% error-rate or p95 alert threshold in this selection.";
+      const title = document.createElement("h2");
+      title.textContent = "Needs attention";
+      if (flagged.length === 0) {
+        const message = document.createElement("p");
+        message.textContent = "No service exceeds the 50% error-rate or p95 alert threshold in this selection.";
+        attention.replaceChildren(title, message);
+        return;
+      }
+      const message = document.createElement("p");
+      message.textContent = "Select a service to focus the dashboard.";
+      const list = document.createElement("div");
+      list.className = "attention-list";
+      flagged.forEach((metric) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "attention-button";
+        const worsening = metric.worseningSince ? ` · worsening since ${metric.worseningSince}` : "";
+        button.textContent = `${metric.service}: ${metric.flagReasons.map((reason) => flaggedMetricText(metric, reason)).join("; ")}${worsening}`;
+        button.addEventListener("click", () => {
+          byId("service").value = metric.service;
+          loadSummary();
+        });
+        list.append(button);
+      });
+      attention.replaceChildren(title, message, list);
     }
 
-    function renderTable(metrics) {
+    function renderTable(metrics, hasRows) {
+      byId("empty-state").hidden = hasRows;
+      if (!hasRows) {
+        byId("service-table").replaceChildren();
+        return;
+      }
       byId("service-table").replaceChildren(...metrics.map((metric) => {
         const change = formatChange(metric.changes.errorRatePercent);
         const row = document.createElement("tr");
@@ -146,6 +200,71 @@
       }));
     }
 
+    function appendSvg(parent, name, attributes, text) {
+      const element = document.createElementNS("http://www.w3.org/2000/svg", name);
+      Object.entries(attributes).forEach(([key, value]) => element.setAttribute(key, value));
+      if (text) element.textContent = text;
+      parent.append(element);
+      return element;
+    }
+
+    function dailyTrend(rows, service) {
+      const dates = [...new Set(rows.filter((row) => row.service === service).map((row) => row.date))].sort();
+      return dates.map((date) => {
+        const daily = rows.filter((row) => row.service === service && row.date === date);
+        const requests = daily.reduce((sum, row) => sum + row.requests, 0);
+        const errors = daily.reduce((sum, row) => sum + row.errors, 0);
+        const p95Rows = daily.filter((row) => Number.isFinite(row.p95_ms));
+        return { date, errorRate: requests ? errors / requests : null, p95: p95Rows.length ? p95Rows.reduce((sum, row) => sum + row.p95_ms, 0) / p95Rows.length : null };
+      });
+    }
+
+    function renderTrend(metrics, rows, selectedService) {
+      const service = selectedService || metrics.find((metric) => metric.flagged)?.service;
+      byId("trend-chart").replaceChildren();
+      if (!service) {
+        byId("trend-title").textContent = "Daily trend";
+        byId("trend-label").textContent = "No flagged service is available for the all-services view.";
+        return;
+      }
+      const points = dailyTrend(rows, service);
+      byId("trend-title").textContent = `Daily trend: ${service}`;
+      byId("trend-label").textContent = "Error rate (blue) and p95 (orange). Gaps mean p95 was unavailable.";
+      if (!points.length) return;
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 760 250");
+      svg.setAttribute("role", "img");
+      svg.setAttribute("aria-label", `Daily error rate and p95 trend for ${service}`);
+      const left = 48; const right = 58; const top = 20; const bottom = 42; const width = 760 - left - right; const height = 250 - top - bottom;
+      const x = (index) => left + (points.length === 1 ? width / 2 : (index / (points.length - 1)) * width);
+      const errorMax = Math.max(...points.map((point) => point.errorRate || 0), 0.001);
+      const p95Values = points.map((point) => point.p95).filter(Number.isFinite);
+      const p95Min = Math.min(...p95Values); const p95Max = Math.max(...p95Values); const p95Range = Math.max(p95Max - p95Min, 1);
+      const errorY = (value) => top + height - (value / errorMax) * height;
+      const p95Y = (value) => top + height - ((value - p95Min) / p95Range) * height;
+      appendSvg(svg, "line", { x1: left, x2: left, y1: top, y2: top + height, stroke: "#aebbc9" });
+      appendSvg(svg, "line", { x1: left, x2: left + width, y1: top + height, y2: top + height, stroke: "#aebbc9" });
+      appendSvg(svg, "text", { x: left, y: 13, fill: "#155e75", "font-size": 12 }, `Error rate 0–${formatPercent(errorMax)}`);
+      appendSvg(svg, "text", { x: 702, y: 13, fill: "#d97706", "font-size": 12, "text-anchor": "end" }, p95Values.length ? `p95 ${Math.round(p95Min)}–${Math.round(p95Max)} ms` : "p95 unavailable");
+      appendSvg(svg, "polyline", { points: points.map((point, index) => `${x(index)},${errorY(point.errorRate)}`).join(" "), fill: "none", stroke: "#155e75", "stroke-width": 3, "stroke-linejoin": "round", "stroke-linecap": "round" });
+      let segment = [];
+      points.forEach((point, index) => {
+        if (Number.isFinite(point.p95)) {
+          segment.push(`${x(index)},${p95Y(point.p95)}`);
+        } else if (segment.length) {
+          appendSvg(svg, "polyline", { points: segment.join(" "), fill: "none", stroke: "#d97706", "stroke-width": 3, "stroke-linejoin": "round", "stroke-linecap": "round" });
+          segment = [];
+        }
+      });
+      if (segment.length) appendSvg(svg, "polyline", { points: segment.join(" "), fill: "none", stroke: "#d97706", "stroke-width": 3, "stroke-linejoin": "round", "stroke-linecap": "round" });
+      points.forEach((point, index) => {
+        if (index === 0 || index === points.length - 1 || index === Math.floor(points.length / 2)) {
+          appendSvg(svg, "text", { x: x(index), y: top + height + 20, fill: "#52606d", "font-size": 11, "text-anchor": "middle" }, point.date.slice(5));
+        }
+      });
+      byId("trend-chart").append(svg);
+    }
+
     function renderFixes(fixes) {
       byId("fixes").replaceChildren(...fixes.map((fix) => {
         const item = document.createElement("li");
@@ -155,17 +274,17 @@
     }
 
     function renderNotes(notes) {
-      const items = notes.missingP95.map((row) => (
-        `p95 unavailable: ${row.date}, ${row.service}, ${row.region}; excluded from latency averages.`
-      ));
-      notes.outOfDateOrder.forEach(({ row, follows }) => {
-        items.push(`Source order: ${row.date}, ${row.service} appears after ${follows.date}, ${follows.service}; records are sorted by date.`);
-      });
+      const items = notes.missingP95.map((row) => (`p95 unavailable: ${row.date}, ${row.service}, ${row.region}; excluded from latency averages.`));
+      notes.outOfDateOrder.forEach(({ row, follows }) => items.push(`Source order: ${row.date}, ${row.service} appears after ${follows.date}, ${follows.service}; records are sorted by date.`));
       byId("notes").replaceChildren(...items.map((text) => {
-        const item = document.createElement("li");
-        item.textContent = text;
-        return item;
+        const item = document.createElement("li"); item.textContent = text; return item;
       }));
+    }
+
+    function showApiError(message) {
+      const error = byId("api-error");
+      error.textContent = message;
+      error.hidden = !message;
     }
 
     async function loadSummary() {
@@ -176,19 +295,23 @@
         const response = await fetch(`/api/summary?${query}`);
         if (!response.ok) throw new Error("Summary request failed");
         const summary = await response.json();
+        showApiError("");
+        byId("data-through").textContent = summary.latestDate ? `Data through ${summary.latestDate}` : "";
         renderAttention(summary.metrics);
         renderCards(summary.overall, summary.totals);
-        renderTable(summary.metrics);
+        renderTable(summary.metrics, summary.rows.length > 0);
+        renderTrend(summary.metrics, summary.trendRows, summary.filters.service);
         renderFixes(summary.fixes);
         renderNotes(summary.notes);
       } catch (error) {
-        byId("attention").querySelector("p").textContent = "Could not load dashboard data.";
+        showApiError("Could not load dashboard data. Please try again.");
         byId("attention").classList.remove("clear");
       }
     }
 
     async function loadServices() {
       const response = await fetch("/api/services");
+      if (!response.ok) throw new Error("Service request failed");
       const { services } = await response.json();
       const selector = byId("service");
       services.forEach((service) => {
@@ -198,7 +321,7 @@
     }
 
     byId("filters").addEventListener("submit", (event) => { event.preventDefault(); loadSummary(); });
-    loadServices().then(loadSummary).catch(() => { byId("attention").querySelector("p").textContent = "Could not load dashboard data."; });
+    loadServices().then(loadSummary).catch(() => showApiError("Could not load dashboard data. Please try again."));
   </script>
 </body>
 </html>

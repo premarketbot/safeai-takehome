@@ -58,21 +58,65 @@ function getWindows(rows) {
   };
 }
 
+function datesInRange(start, end) {
+  const dates = [];
+  for (let date = start; date <= end; date = addDays(date, 1)) {
+    dates.push(date);
+  }
+  return dates;
+}
+
+function dailySummary(rows, date) {
+  return summarise(rows.filter((row) => row.date === date));
+}
+
+function worseningSince(rows, baseline, baselineWindow, currentEnd) {
+  if (!Number.isFinite(baseline.errorRate) || baseline.errorRate <= 0) {
+    return null;
+  }
+
+  const baselineDates = datesInRange(baselineWindow.start, baselineWindow.end);
+  if (baselineDates.some((date) => !rows.some((row) => row.date === date))) {
+    return null;
+  }
+
+  const threshold = baseline.errorRate * 1.5;
+  let earliest = null;
+  for (let date = currentEnd; date > baselineWindow.end; date = addDays(date, -1)) {
+    const daily = dailySummary(rows, date);
+    if (daily.requests === 0 || daily.errorRate <= threshold) {
+      break;
+    }
+    earliest = date;
+  }
+  return earliest;
+}
+
 function buildComparison(rows) {
   const windows = getWindows(rows);
   if (!windows) {
     return null;
   }
 
+  const baselineWindow = {
+    start: addDays(windows.previous.start, -7),
+    end: addDays(windows.previous.start, -1)
+  };
   const current = summarise(rows.filter((row) => (
     row.date >= windows.current.start && row.date <= windows.current.end
   )));
   const previous = summarise(rows.filter((row) => (
     row.date >= windows.previous.start && row.date <= windows.previous.end
   )));
+  const baseline = summarise(rows.filter((row) => (
+    row.date >= baselineWindow.start && row.date <= baselineWindow.end
+  )));
 
   return {
     windows,
+    baselineWindow,
+    baseline,
+    worseningSince: worseningSince(rows, baseline, baselineWindow, windows.current.end),
     current,
     previous,
     changes: {
@@ -111,7 +155,9 @@ function buildServiceMetrics(rows) {
       flagged: flagReasons.length > 0,
       flagReasons
     };
-  });
+  }).sort((left, right) => (
+    Number(right.flagged) - Number(left.flagged) || left.service.localeCompare(right.service)
+  ));
 }
 
-module.exports = { buildComparison, buildServiceMetrics, summarise };
+module.exports = { buildComparison, buildServiceMetrics, summarise, worseningSince };
