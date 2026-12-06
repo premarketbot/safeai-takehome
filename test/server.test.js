@@ -22,12 +22,32 @@ function getJson(port, path) {
   });
 }
 
-test("Vercel entry exports the local handler and bundles data and public files", () => {
+test("Vercel entry exports the local handler and rewrites API routes only", () => {
   const configuration = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "vercel.json"), "utf8"));
 
   assert.equal(require("../api/index"), handler);
-  assert.equal(configuration.functions["api/index.js"].includeFiles, "{data,public}/**/*");
-  assert.deepEqual(configuration.rewrites, [{ source: "/(.*)", destination: "/api/index" }]);
+  assert.equal(configuration.functions, undefined);
+  assert.deepEqual(configuration.rewrites, [{ source: "/api/(.*)", destination: "/api/index" }]);
+});
+
+test("services do not require request data and summary errors return JSON", async () => {
+  const server = createServer(null);
+  await listen(server);
+
+  try {
+    const port = server.address().port;
+    const services = await getJson(port, "/api/services");
+    const summary = await getJson(port, "/api/summary");
+
+    assert.equal(services.statusCode, 200);
+    assert.deepEqual(services.body.services, [
+      "auth-api", "ledger", "media-resize", "notifications", "payments-api", "reports", "search", "web-gateway"
+    ]);
+    assert.equal(summary.statusCode, 500);
+    assert.equal(typeof summary.body.error, "string");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
 
 test("GET /api/summary keeps comparisons through to while from limits shown rows", async () => {

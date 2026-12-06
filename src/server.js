@@ -33,8 +33,7 @@ function dataNotes(rawRows) {
   };
 }
 
-function loadData(dataPath = DATA_PATH) {
-  const rawRows = JSON.parse(fs.readFileSync(dataPath, "utf8"));
+function prepareData(rawRows) {
   const cleaned = clean(rawRows);
 
   return {
@@ -44,6 +43,12 @@ function loadData(dataPath = DATA_PATH) {
     )),
     notes: dataNotes(rawRows)
   };
+}
+
+const cachedData = prepareData(require("../data/service-usage.json"));
+
+function loadData(dataPath = DATA_PATH) {
+  return prepareData(JSON.parse(fs.readFileSync(dataPath, "utf8")));
 }
 
 function filteredRows(rows, searchParams) {
@@ -76,52 +81,58 @@ function sendJson(response, statusCode, payload) {
   response.end(JSON.stringify(payload));
 }
 
-function handler(request, response, data = loadData()) {
-  if (request.method !== "GET") {
-    response.writeHead(405, { allow: "GET" });
-    response.end("Method not allowed");
-    return;
-  }
+function handler(request, response, data = cachedData) {
+  try {
+    if (request.method !== "GET") {
+      response.writeHead(405, { allow: "GET" });
+      response.end("Method not allowed");
+      return;
+    }
 
-  const url = new URL(request.url, "http://localhost");
+    const url = new URL(request.url, "http://localhost");
 
-  if (url.pathname === "/api/services") {
-    sendJson(response, 200, { services: [...KNOWN_SERVICES].sort() });
-    return;
-  }
+    if (url.pathname === "/api/services") {
+      sendJson(response, 200, { services: [...KNOWN_SERVICES].sort() });
+      return;
+    }
 
-  if (url.pathname === "/api/summary") {
-    const rows = filteredRows(data.rows, url.searchParams);
-    const comparisons = comparisonRows(data.rows, url.searchParams);
-    sendJson(response, 200, {
-      filters: {
-        service: url.searchParams.get("service") || null,
-        from: url.searchParams.get("from") || null,
-        to: url.searchParams.get("to") || null
-      },
-      rows,
-      trendRows: comparisons,
-      latestDate: data.rows.at(-1)?.date || null,
-      totals: summarise(rows),
-      fixes: data.fixes,
-      notes: data.notes,
-      overall: buildComparison(comparisons),
-      metrics: buildServiceMetrics(comparisons)
+    if (url.pathname === "/api/summary") {
+      const rows = filteredRows(data.rows, url.searchParams);
+      const comparisons = comparisonRows(data.rows, url.searchParams);
+      sendJson(response, 200, {
+        filters: {
+          service: url.searchParams.get("service") || null,
+          from: url.searchParams.get("from") || null,
+          to: url.searchParams.get("to") || null
+        },
+        rows,
+        trendRows: comparisons,
+        latestDate: data.rows.at(-1)?.date || null,
+        totals: summarise(rows),
+        fixes: data.fixes,
+        notes: data.notes,
+        overall: buildComparison(comparisons),
+        metrics: buildServiceMetrics(comparisons)
+      });
+      return;
+    }
+
+    if (url.pathname === "/" || url.pathname === "/index.html") {
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      response.end(fs.readFileSync(INDEX_PATH));
+      return;
+    }
+
+    response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+    response.end("Not found");
+  } catch (error) {
+    sendJson(response, 500, {
+      error: error instanceof Error ? error.message : "Internal server error"
     });
-    return;
   }
-
-  if (url.pathname === "/" || url.pathname === "/index.html") {
-    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    response.end(fs.readFileSync(INDEX_PATH));
-    return;
-  }
-
-  response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
-  response.end("Not found");
 }
 
-function createServer(data = loadData()) {
+function createServer(data = cachedData) {
   return http.createServer((request, response) => handler(request, response, data));
 }
 
